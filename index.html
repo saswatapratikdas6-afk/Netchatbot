@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NetChatBot</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <style>
+        /* --- 1. CORE VARIABLES --- */
+        :root {
+            --bg-deep: #020202;
+            --cyan: #00f3ff;
+            --cyan-dim: rgba(0, 243, 255, 0.1);
+            --pink: #ff0055;
+            --green: #0aff0a;
+            --panel-bg: rgba(5, 10, 15, 0.85);
+            --font-mono: 'Consolas', 'Monaco', monospace;
+        }
+
+        * { 
+            margin: 0; 
+            padding: 0; 
+            box-sizing: border-box; 
+            cursor: none; 
+        }
+
+        body {
+            background-color: var(--bg-deep);
+            color: var(--cyan);
+            font-family: var(--font-mono);
+            overflow: hidden;
+            height: 100vh;
+            perspective: 1000px;
+        }
+
+        /* --- 2. SMOOTH ANIMATIONS --- */
+        @keyframes crtTurnOn {
+            0% { transform: scale(1, 0.002); opacity: 0; filter: brightness(3); }
+            50% { transform: scale(1, 0.002); opacity: 1; }
+            70% { transform: scale(1, 1); opacity: 1; }
+            100% { transform: scale(1, 1); opacity: 1; filter: brightness(1); }
+        }
+
+        @keyframes popIn { 
+            0% { opacity: 0; transform: translateY(20px); }
+            100% { opacity: 1; transform: translateY(0); }
+        }
+
+        /* --- 3. BACKGROUND LAYERS --- */
+        #canvas-3d { 
+            position: absolute; 
+            top: 0; 
+            left: 0; 
+            width: 100%; 
+            height: 100%; 
+            z-index: 0; 
+        }
+        
+        .scanlines {
+            position: fixed; 
+            top: 0; 
+            left: 0; 
+            width: 100%; 
+            height: 100%;
+            background: linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0) 50%, rgba(0,0,0,0.2) 50%, rgba(0,0,0,0.2));
+            background-size: 100% 4px; 
+            pointer-events: none; 
+            z-index: 2;
+            opacity: 0.3;
+        }
+
+        .crt-overlay {
+            position: fixed; 
+            top: 0; 
+            left: 0; 
+            width: 100%; 
+            height: 100%;
+            background: radial-gradient(circle, rgba(0,0,0,0) 60%, rgba(0,0,0,0.6) 100%);
+            pointer-events: none; 
+            z-index: 3;
+        }
+
+        /* --- 4. THE HUD (GLASS PANEL) --- */
+        .hud-wrapper {
+            position: absolute; 
+            top: 0; 
+            left: 0; 
+            width: 100%; 
+            height: 100%;
+            display: flex; 
+            justify-content: center; 
+            align-items: center;
+            z-index: 10;
+            animation: crtTurnOn 0.6s cubic-bezier(0.23, 1, 0.32, 1) forwards; 
+        }
+
+        .hud-panel {
+            width: 90%; 
+            max-width: 1100px; 
+            height: 85vh;
+            background: var(--panel-bg);
+            backdrop-filter: blur(12px); 
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(0, 243, 255, 0.2);
+            box-shadow: 0 0 80px rgba(0, 243, 255, 0.05);
+            display: flex; 
+            flex-direction: column;
+            clip-path: polygon(20px 0, 100% 0, 100% calc(100% - 20px), calc(100% - 20px) 100%, 0 100%, 0 20px);
+            transition: box-shadow 0.3s ease;
+        }
+
+        .hud-panel:hover { 
+            box-shadow: 0 0 100px rgba(0, 243, 255, 0.1); 
+        }
+
+        /* --- 5. INTERFACE ELEMENTS --- */
+        .header {
+            padding: 20px 30px;
+            border-bottom: 1px solid rgba(0, 243, 255, 0.1);
+            display: flex; 
+            justify-content: space-between; 
+            align-items: center;
+            background: linear-gradient(90deg, rgba(0,243,255,0.05), transparent);
+        }
+
+        .brand {
+            font-size: 1.4rem; 
+            font-weight: 700; 
+            letter-spacing: 3px;
+            text-shadow: 0 0 15px var(--cyan);
+            display: flex; 
+            flex-direction: column;   /* forces next line */
+            align-items: flex-start;
+            gap: 4px;
+        }
+
+        .subtitle {
+            font-size: 0.85rem;
+            color: #bbbbbb;
+            letter-spacing: 1px;
+        }
+
+        .chat-container {
+            flex: 1; 
+            overflow-y: auto; 
+            padding: 30px;
+            display: flex; 
+            flex-direction: column; 
+            gap: 20px;
+            scroll-behavior: smooth;
+        }
+        
+        .chat-container::-webkit-scrollbar {
+            width: 5px; 
+        }
+
+        .chat-container::-webkit-scrollbar-thumb { 
+            background: var(--cyan); border-radius: 5px; 
+        }
+
+        .chat-container::-webkit-scrollbar-track { 
+            background: rgba(0,0,0,0.3); 
+        }
+
+        .msg {
+            max-width: 90%; 
+            padding: 15px 20px; 
+            font-size: 0.95rem; 
+            line-height: 1.6;
+            opacity: 0; 
+            transform: translateY(20px);
+            animation: popIn 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+
+        .msg.bot {
+            align-self: flex-start; 
+            border-left: 3px solid var(--cyan);
+            background: linear-gradient(90deg, rgba(0,243,255,0.08), transparent);
+        }
+
+        .msg.user {
+            align-self: flex-end; 
+            border-right: 3px solid var(--pink);
+            background: linear-gradient(-90deg, rgba(255,0,85,0.08), transparent);
+            text-align: right; 
+            color: white;
+        }
+
+        .input-zone {
+            padding: 20px 30px; 
+            background: rgba(0,0,0,0.3);
+            border-top: 1px solid rgba(255,255,255,0.05);
+            display: flex; 
+            gap: 15px; 
+            align-items: center;
+        }
+
+        input {
+            flex: 1; 
+            background: transparent; 
+            border: none; 
+            border-bottom: 2px solid #333;
+            padding: 10px; 
+            color: white; 
+            font-family: var(--font-mono); 
+            font-size: 1.1rem;
+            transition: all 0.3s ease; 
+            outline: none;
+        }
+
+        input:focus { 
+            border-bottom-color: var(--cyan); 
+            text-shadow: 0 0 10px rgba(0,243,255,0.5); 
+        }
+
+        button {
+            padding: 12px 30px; 
+            background: transparent;
+            border: 1px solid var(--cyan); 
+            color: var(--cyan);
+            font-family: var(--font-mono); 
+            font-weight: bold; 
+            letter-spacing: 1px;
+            transition: all 0.2s ease; 
+            overflow: hidden; 
+            position: relative;
+        }
+
+        button:hover { 
+            background: var(--cyan); 
+            color: #000; 
+            box-shadow: 0 0 20px var(--cyan); 
+        }
+
+        /* --- 6. COMMAND TABLE & DATA CARDS --- */
+        .cmd-table {
+            width: 100%; 
+            border-collapse: collapse; 
+            font-size: 0.9rem; 
+            margin-top: 10px; 
+        }
+
+        .cmd-table th { 
+            text-align: left; 
+            padding: 10px; 
+            color: #888; 
+            border-bottom: 1px solid #333; 
+        }
+
+        .cmd-table td { 
+            padding: 12px 10px; 
+            border-bottom: 1px solid rgba(255,255,255,0.05); 
+            transition: background 0.2s; 
+        }
+
+        .cmd-table tr:hover td { 
+            background: rgba(0, 243, 255, 0.1); 
+            color: white; 
+        }
+
+        .scan-grid { 
+            display: grid; 
+            grid-template-columns: repeat(3, 1fr); 
+            gap: 15px; 
+            margin-top: 15px; 
+        }
+
+        .scan-card { 
+            background: rgba(255,255,255,0.03); 
+            padding: 15px; 
+            border: 1px solid rgba(255,255,255,0.1); 
+            transition: transform 0.2s; 
+        }
+
+        .scan-card:hover { 
+            transform: translateY(-3px); 
+            border-color: var(--cyan); 
+        }
+
+        .label { 
+            font-size: 0.7rem; 
+            color: #666; 
+            display: block; 
+            margin-bottom: 5px; 
+            letter-spacing: 1px; 
+        }
+
+        .value { 
+            font-size: 1rem; 
+            color: white; 
+            font-weight: bold; 
+        }
+
+        .port-tag { 
+            display: inline-block; 
+            padding: 4px 8px; 
+            background: rgba(0,243,255,0.15); 
+            color: var(--cyan); 
+            font-size: 0.8rem; 
+            border-radius: 2px; 
+            margin: 2px; 
+        }
+
+        .map-link {
+            color: var(--cyan); 
+            text-decoration: none; 
+            font-size: 0.8rem; 
+            border: 1px solid var(--cyan);
+            padding: 5px 10px; 
+            display: inline-block; 
+            margin-top: 5px; 
+            transition: 0.2s;
+        }
+
+        .map-link:hover { 
+            background: var(--cyan); 
+            color: black; 
+        }
+
+        /* --- 7. CURSOR --- */
+        #cursor {
+            position: fixed; 
+            width: 20px; 
+            height: 20px;
+            border: 1px solid var(--cyan); 
+            border-radius: 50%;
+            pointer-events: none; 
+            z-index: 9999;
+            transform: translate(-50%, -50%); 
+            transition: width 0.2s, height 0.2s, background 0.2s;
+            mix-blend-mode: difference;
+        }
+
+        #cursor.active { 
+            width: 10px; 
+            height: 10px; 
+            background: var(--cyan); 
+        }
+    </style>
+</head>
+<body>
+
+    <div id="cursor"></div>
+    <div class="scanlines"></div>
+    <div class="crt-overlay"></div>
+    <div id="canvas-3d"></div>
+
+    <div class="hud-wrapper">
+        <div class="hud-panel">
+            <div class="header">
+                <div class="brand">
+                    <span>NetChatBot</span>
+                    <span class="subtitle">Network scan and intelligence report tool</span>
+                </div>
+                <div style="font-size:0.8rem; color:var(--cyan);">SYSTEM ONLINE</div>
+            </div>
+
+            <div class="chat-container" id="chat-box"></div>
+
+            <div class="input-zone">
+                <span style="color:var(--cyan); font-weight:bold;">>></span>
+                <input type="text" id="user-input" placeholder="Enter command..." autocomplete="off">
+                <button onclick="handleSend()">EXECUTE</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- 3D BACKGROUND ---
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.getElementById('canvas-3d').appendChild(renderer.domElement);
+
+        const sphereGeo = new THREE.IcosahedronGeometry(12, 1);
+        const sphereMat = new THREE.MeshBasicMaterial({ color: 0x00f3ff, wireframe: true, transparent: true, opacity: 0.03 });
+        const sphere = new THREE.Mesh(sphereGeo, sphereMat); scene.add(sphere);
+
+        const pGeo = new THREE.BufferGeometry();
+        const pCount = 600; const pPos = new Float32Array(pCount * 3);
+        for(let i=0; i<pCount*3; i++) pPos[i] = (Math.random()-0.5)*50;
+        pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+        const pMat = new THREE.PointsMaterial({ size: 0.1, color: 0xffffff, transparent: true, opacity: 0.6 });
+        const particles = new THREE.Points(pGeo, pMat); scene.add(particles);
+        camera.position.z = 20;
+
+        let mouseX = 0; let mouseY = 0; let targetX = 0; let targetY = 0;
+        document.addEventListener('mousemove', (e) => {
+            mouseX = (e.clientX - window.innerWidth / 2) * 0.001;
+            mouseY = (e.clientY - window.innerHeight / 2) * 0.001;
+        });
+
+        function animate() {
+            requestAnimationFrame(animate);
+            targetX += (mouseX - targetX) * 0.05; targetY += (mouseY - targetY) * 0.05;
+            sphere.rotation.y += 0.002 + targetX; sphere.rotation.x += 0.001 + targetY;
+            particles.rotation.y -= 0.0005;
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        // --- CURSOR ---
+        const cursor = document.getElementById('cursor');
+        document.addEventListener('mousemove', (e) => {
+            cursor.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%)`;
+        });
+        document.addEventListener('mousedown', () => cursor.classList.add('active'));
+        document.addEventListener('mouseup', () => cursor.classList.remove('active'));
+
+        // --- LOGIC ---
+        const chatBox = document.getElementById("chat-box");
+        const inputField = document.getElementById("user-input");
+        let logInterval;
+
+        window.onload = () => {
+            const tableHTML = `
+                <div style="margin-bottom:15px;"><strong style="color:white; font-size:1.1rem;">COMMAND CENTER v2.0</strong></div>
+                <table class="cmd-table">
+                    <tr><th>FLAG</th><th>FUNCTION</th><th>EXAMPLE</th></tr>
+                    <tr><td>NONE</td><td>Fast Scan (Top 100)</td><td style="color:#fff;">google.com</td></tr>
+                    <tr><td>-p</td><td>Custom Ports</td><td style="color:#fff;">google.com -p 22,80</td></tr>
+                    <tr><td>-p Range</td><td>Port Range</td><td style="color:#fff;">google.com -p 1-500</td></tr>
+                    <tr><td>-O</td><td>OS Detect (Root)</td><td style="color:#fff;">google.com -O</td></tr>
+                    <tr><td>-f</td><td>Frag Evasion</td><td style="color:#fff;">google.com -f</td></tr>
+                </table>
+            `;
+            setTimeout(() => addMessage(tableHTML, 'bot'), 800);
+        };
+
+        inputField.addEventListener("keypress", (e) => { if(e.key==="Enter") handleSend(); });
+
+        async function handleSend() {
+            const text = inputField.value.trim();
+            if (!text) return;
+            addMessage(text, 'user');
+            inputField.value = "";
+            const logId = createLogEntry();
+            startLog(logId, text);
+
+            try {
+                const response = await fetch('/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: text })
+                });
+                const data = await response.json();
+                clearInterval(logInterval);
+                
+                setTimeout(() => {
+                    if (data.response && data.response.type === 'scan_result') {
+                        updateLog(logId, "[SUCCESS] Payload Received.");
+                        renderCard(data.response);
+                    } else {
+                        updateLog(logId, `[ERROR] ${data.response}`);
+                        addMessage(data.response.toString(), 'bot');
+                    }
+                }, 500);
+            } catch (err) {
+                clearInterval(logInterval);
+                updateLog(logId, "[FATAL] Connection Failed.");
+            }
+        }
+
+        function addMessage(html, sender) {
+            const div = document.createElement("div"); div.classList.add("msg", sender);
+            div.innerHTML = html; chatBox.appendChild(div); scrollToBottom();
+        }
+
+        function scrollToBottom() { chatBox.scrollTo({ top: chatBox.scrollHeight, behavior: 'smooth' }); }
+
+        function createLogEntry() {
+            const div = document.createElement("div");
+            div.style.fontFamily = "monospace"; div.style.fontSize = "0.8rem";
+            div.style.color = "#666"; div.style.padding = "10px"; div.style.borderLeft = "2px solid #333";
+            div.id = "log-" + Date.now(); chatBox.appendChild(div); return div.id;
+        }
+
+        function updateLog(id, text) {
+            const el = document.getElementById(id);
+            if(el) { el.innerHTML += `<div>> ${text}</div>`; scrollToBottom(); }
+        }
+
+        function startLog(id, cmd) {
+            let step = 0;
+            const steps = [
+                `Initializing Scan Protocol...`, `Resolving Host Address...`, `Pinging Target...`,
+                `Host is UP. Latency: 12ms`, `Starting Nmap Engine...`, `Analyzing TCP Header Flags...`,
+                `Performing Geo-IP Lookup...`, `Fingerprinting Operating System...`, `Finalizing Data Structure...`
+            ];
+            logInterval = setInterval(() => { if(step < steps.length) { updateLog(id, steps[step]); step++; } }, 600);
+        }
+
+        function renderCard(data) {
+            const div = document.createElement("div"); div.classList.add("msg", "bot");
+            let ports = data.ports.map(p => `<span class="port-tag">${p}</span>`).join('');
+            if(!ports) ports = '<span style="color:#666; font-size:0.8rem;">No open ports found.</span>';
+
+            const mapUrl = `https://www.google.com/maps?q=${data.lat},${data.lon}`;
+
+            div.innerHTML = `
+                <div style="border-bottom:1px solid #333; margin-bottom:10px; padding-bottom:5px; display:flex; justify-content:space-between;">
+                    <strong style="color:white;">INTELLIGENCE REPORT</strong>
+                    <span style="color:var(--green); font-weight:bold;">${data.status || 'ACTIVE'}</span>
+                </div>
+                
+                <div class="scan-grid">
+                    <div class="scan-card"><span class="label">IP ADDRESS</span><div class="value" style="color:var(--cyan);">${data.ip}</div></div>
+                    <div class="scan-card"><span class="label">LOCATION</span><div class="value">${data.city}, ${data.country}</div></div>
+                    <div class="scan-card"><span class="label">ISP / ORG</span><div class="value">${data.org}</div></div>
+                    
+                    <div class="scan-card"><span class="label">LATITUDE</span><div class="value">${data.lat}</div></div>
+                    <div class="scan-card"><span class="label">LONGITUDE</span><div class="value">${data.lon}</div></div>
+                    <div class="scan-card">
+                        <span class="label">MAP VIEW</span>
+                        <a href="${mapUrl}" target="_blank" class="map-link">OPEN GOOGLE MAPS ↗</a>
+                    </div>
+
+                    <div class="scan-card"><span class="label">OS DETECT</span><div class="value">${data.os || 'Hidden'}</div></div>
+                    <div class="scan-card" style="grid-column: span 2;"><span class="label">DOMAIN</span><div class="value">${data.target_domain || 'N/A'}</div></div>
+                </div>
+
+                <div style="margin-top:15px;">
+                    <span class="label">OPEN PORTS & SERVICES</span>
+                    <div style="margin-top:5px;">${ports}</div>
+                </div>
+            `;
+            chatBox.appendChild(div);
+            scrollToBottom();
+        }
+    </script>
+</body>
+</html>
